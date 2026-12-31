@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5f55">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mektep">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="ikon/apple-180.png">
+<title>Mektep · Aile girişi</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: #f6f1e7; color: #1d2a28; }
+  .kutu { width: 100%; max-width: 360px; background: #fffdf8; border: 1px solid #e3dccb; border-radius: 18px; padding: 28px 24px; box-shadow: 0 8px 30px rgba(31, 95, 85, .08); }
+  .simge { width: 64px; height: 64px; border-radius: 16px; display: block; margin: 0 auto 12px; }
+  h1 { font-size: 22px; text-align: center; margin: 0 0 4px; }
+  p { margin: 0 0 18px; text-align: center; color: #5b6763; font-size: 15px; }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  input[type=password], input[type=text] { width: 100%; font: inherit; padding: 12px 14px; border-radius: 12px; border: 1px solid #cfc6b2; background: #fff; color: inherit; }
+  input:focus { outline: 2px solid #4fb3a0; outline-offset: 1px; }
+  .goster { display: flex; gap: 8px; align-items: center; font-size: 14px; color: #5b6763; margin: 10px 0 18px; font-weight: 400; }
+  button { width: 100%; font: inherit; font-weight: 600; padding: 12px; border: 0; border-radius: 12px; background: #1f5f55; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  .hata { background: #fdecea; color: #8a2a1f; border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; font-size: 15px; text-align: center; }
+  .bilgi { background: #e8f3ef; color: #1f5f55; border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; font-size: 15px; text-align: center; }
+  small { display: block; text-align: center; color: #5b6763; margin-top: 16px; font-size: 13px; }
+  [hidden] { display: none !important; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #11181b; color: #e6ece9; } .kutu { background: #192126; border-color: #2a353a; box-shadow: none; }
+    p, small, .goster { color: #9fb0aa; } input[type=password], input[type=text] { background: #11181b; border-color: #34434a; }
+    .hata { background: #3a1f1c; color: #f3b6ad; } .bilgi { background: #17302b; color: #9fe0cf; }
+  }
+</style></head><body>
+<form class="kutu" id="form" autocomplete="on">
+  <img class="simge" src="ikon/ikon-192.png" alt="">
+  <h1>Mektep</h1>
+  <p>Aile girişi</p>
+  <div class="hata" id="hata" role="alert" hidden></div>
+  <div class="bilgi" id="bilgi" role="status" hidden></div>
+  <div id="alanlar">
+    <label for="sifre">Aile şifresi</label>
+    <input id="sifre" name="password" type="password" autocomplete="current-password" required>
+    <label class="goster"><input type="checkbox" id="goster"> Şifreyi göster</label>
+    <button type="submit" id="gir">Giriş</button>
+  </div>
+  <small>Şifreyi bilmiyorsanız aileden isteyin ya da size gösterdikleri davet QR'ını telefonun kamerasıyla okutun. Bu telefon hatırlar.</small>
+</form>
+<script>
+/* Aile kasası giriş sayfası. Bu sayfa ve "d/" klasöründeki kilitli dosyalar herkese açıktır; içerik ancak
+   aile şifresinden (PBKDF2-SHA256) türetilen anahtarla açılır. Şifre hiçbir yere gönderilmez: kontrol bu telefonda yapılır. */
+(function () {
+  "use strict";
+  var enc = new TextEncoder();
+  var $ = function (id) { return document.getElementById(id); };
+  function mesaj(id, metin) { var e = $(id); e.textContent = metin || ""; e.hidden = !metin; }
+  function b64(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function onaltilik(b) { return Array.prototype.map.call(b, function (x) { return ("0" + x.toString(16)).slice(-2); }).join(""); }
+  function hmac(ham, veri) {
+    return crypto.subtle.importKey("raw", ham, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+      .then(function (k) { return crypto.subtle.sign("HMAC", k, typeof veri === "string" ? enc.encode(veri) : veri); })
+      .then(function (s) { return new Uint8Array(s); });
+  }
+  function esit(a, b) { if (a.length !== b.length) return false; var x = 0; for (var i = 0; i < a.length; i++) x |= a[i] ^ b[i]; return x === 0; }
+  function kimlikHesapla(ham) { return hmac(ham, "mektep-kimlik").then(function (s) { return onaltilik(s).slice(0, 16); }); }
+
+  function vt() {
+    return new Promise(function (tamam, hata) {
+      var r = indexedDB.open("mektep-kasa", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("anahtar"); };
+      r.onsuccess = function () { tamam(r.result); };
+      r.onerror = function () { hata(r.error); };
+    });
+  }
+  function kayitliAnahtar() {
+    return vt().then(function (db) { return new Promise(function (tamam) {
+      var q = db.transaction("anahtar").objectStore("anahtar").get("k");
+      q.onsuccess = function () { tamam(q.result || null); }; q.onerror = function () { tamam(null); };
+    }); }).catch(function () { return null; });
+  }
+  function anahtarKaydet(ham, kimlik) {
+    return vt().then(function (db) { return new Promise(function (tamam, hata) {
+      var t = db.transaction("anahtar", "readwrite");
+      t.objectStore("anahtar").put({ ham: ham, kimlik: kimlik, tarih: Date.now() }, "k");
+      t.oncomplete = tamam; t.onerror = function () { hata(t.error); };
+    }); });
+  }
+  function kilitAl() { return fetch("kilit.json", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("kilit " + r.status); return r.json(); }); }
+
+  // aile şifresi -> anahtar: PBKDF2-SHA256 ile 64 bayt (32 şifre + 32 imza), imza tutarsa anahtar açılır
+  function sifreyleAc(sifre, kilit) {
+    return crypto.subtle.importKey("raw", enc.encode(sifre.normalize("NFC")), "PBKDF2", false, ["deriveBits"])
+      .then(function (k) { return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: b64(kilit.tuz), iterations: kilit.iter }, k, 512); })
+      .then(function (bit) {
+        bit = new Uint8Array(bit);
+        var iv = b64(kilit.iv), c = b64(kilit.c), veri = new Uint8Array(iv.length + c.length);
+        veri.set(iv, 0); veri.set(c, iv.length);
+        return hmac(bit.slice(32), veri).then(function (t) {
+          if (!esit(t, b64(kilit.t))) return null; // yanlış şifre
+          return crypto.subtle.importKey("raw", bit.slice(0, 32), { name: "AES-CBC" }, false, ["decrypt"])
+            .then(function (k) { return crypto.subtle.decrypt({ name: "AES-CBC", iv: iv }, k, c); })
+            .then(function (ham) { return new Uint8Array(ham); });
+        });
+      });
+  }
+
+  function uygulamayaGec() {
+    mesaj("hata"); mesaj("bilgi", "Mektep hazırlanıyor… İlk açılışta biraz sürebilir.");
+    $("alanlar").hidden = true;
+    if (!("serviceWorker" in navigator)) { mesaj("bilgi"); mesaj("hata", "Bu tarayıcı Mektep'i açamıyor. Telefonun güncel Chrome ya da Safari'siyle açın."); return; }
+    var sw = navigator.serviceWorker;
+    sw.register("sw.js").then(function () { return sw.ready; }).then(function () {
+      if (sw.controller) return;
+      return new Promise(function (tamam) { sw.addEventListener("controllerchange", tamam, { once: true }); setTimeout(tamam, 15000); });
+    }).then(function () {
+      if (sw.controller) sw.controller.postMessage("anahtar-degisti");
+      var n = +(sessionStorage.getItem("mektep-gecis") || 0);
+      if (n > 2) { sessionStorage.removeItem("mektep-gecis"); mesaj("bilgi"); mesaj("hata", "Mektep açılamadı. İnternet bağlantısını kontrol edip sayfayı yenileyin."); $("alanlar").hidden = false; return; }
+      sessionStorage.setItem("mektep-gecis", String(n + 1));
+      setTimeout(function () { location.replace(location.pathname); }, 300);
+    }).catch(function () { mesaj("bilgi"); mesaj("hata", "Mektep açılamadı. Sayfayı yenileyip tekrar deneyin."); $("alanlar").hidden = false; });
+  }
+
+  if (!window.crypto || !crypto.subtle || !window.indexedDB) {
+    mesaj("hata", "Bu tarayıcı Mektep'i açamıyor. Telefonun güncel Chrome ya da Safari'siyle açın.");
+    $("alanlar").hidden = true;
+    return;
+  }
+
+  $("goster").onchange = function () { $("sifre").type = this.checked ? "text" : "password"; };
+  var kilitSozu = kilitAl();
+
+  // 1) davet QR'ı: adresin "#anahtar=" kısmı sunucuya hiç gitmez
+  var m = /[#&]anahtar=([\w-]{43})/.exec(location.hash);
+  if (m) {
+    history.replaceState(null, "", location.pathname);
+    var ham = b64(m[1]);
+    Promise.all([kimlikHesapla(ham), kilitSozu.catch(function () { return null; })]).then(function (s) {
+      if (s[1] && s[1].kimlik !== s[0]) { mesaj("hata", "Bu davet QR'ı artık geçerli değil (aile şifresi değişmiş). Yeni bir QR isteyin ya da şifreyle girin."); return; }
+      return anahtarKaydet(ham, s[0]).then(uygulamayaGec);
+    }).catch(function () { mesaj("hata", "Davet QR'ı okunamadı. Şifreyle girin."); });
+  } else {
+    // 2) bu telefonda geçerli anahtar varsa doğrudan uygulamaya; şifre değişmişse haber ver
+    Promise.all([kayitliAnahtar(), kilitSozu.catch(function () { return null; })]).then(function (s) {
+      var k = s[0], kilit = s[1];
+      if (k && kilit && k.kimlik === kilit.kimlik && sessionStorage.getItem("mektep-gecis") === null) return uygulamayaGec();
+      if (k && kilit && k.kimlik !== kilit.kimlik) mesaj("bilgi", "Aile şifresi değişti. Yeni şifreyi girin.");
+      if (!kilit) mesaj("hata", "İnternet bağlantısı yok. Giriş için internet gerekli.");
+      sessionStorage.removeItem("mektep-gecis");
+      $("sifre").focus();
+    });
+  }
+
+  $("form").onsubmit = function (e) {
+    e.preventDefault();
+    var sifre = $("sifre").value;
+    if (!sifre) return;
+    $("gir").disabled = true; $("gir").textContent = "Kontrol ediliyor…"; mesaj("hata");
+    kilitSozu.catch(function () { return kilitSozu = kilitAl(); }).then(function (kilit) {
+      return sifreyleAc(sifre, kilit).then(function (ham) {
+        if (!ham) {
+          return new Promise(function (r) { setTimeout(r, 600); }).then(function () {
+            mesaj("hata", "Şifre yanlış, tekrar deneyin."); $("sifre").select();
+          });
+        }
+        return kimlikHesapla(ham).then(function (kimlik) { return anahtarKaydet(ham, kimlik); }).then(function () {
+          sessionStorage.removeItem("mektep-gecis"); uygulamayaGec();
+        });
+      });
+    }).catch(function () { mesaj("hata", "İnternet bağlantısı yok ya da sayfa yüklenemedi. Tekrar deneyin."); })
+      .then(function () { $("gir").disabled = false; $("gir").textContent = "Giriş"; });
+  };
+})();
+</script>
+</body></html>
